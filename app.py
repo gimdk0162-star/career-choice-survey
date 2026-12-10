@@ -1,8 +1,8 @@
 
 import streamlit as st
 import pandas as pd
+import plotly.express as px
 import requests
-from supabase import create_client
 
 # =====================================
 # 기본 설정
@@ -29,53 +29,80 @@ FACTORS = [
 ]
 
 # =====================================
-# Supabase 연결
+# Supabase 연결 설정
 # =====================================
 
 try:
-    SUPABASE_URL = st.secrets["supabase"]["url"].rstrip("/")
-    SUPABASE_KEY = st.secrets["supabase"]["anon_key"]
+    SUPABASE_URL = st.secrets["supabase"]["url"].strip().rstrip("/")
+    SUPABASE_KEY = st.secrets["supabase"]["anon_key"].strip()
 
-    @st.cache_resource
-    def connect_supabase():
-        return create_client(SUPABASE_URL, SUPABASE_KEY)
+    if not SUPABASE_KEY.isascii():
+        st.error("Supabase Publishable key를 확인해 주세요.")
+        st.stop()
 
-    supabase = connect_supabase()
-
-except Exception as e:
-    st.error(f"Supabase 연결 실패: {e}")
+except Exception:
+    st.error("Supabase 설정을 확인해 주세요.")
     st.stop()
 
+HEADERS = {
+    "apikey": SUPABASE_KEY,
+    "Authorization": f"Bearer {SUPABASE_KEY}",
+    "Content-Type": "application/json; charset=utf-8",
+    "Prefer": "return=minimal"
+}
+
+TABLE_URL = f"{SUPABASE_URL}/rest/v1/career_responses"
+
 # =====================================
-# 설문 상태 관리
+# 세션 상태 초기화
 # =====================================
 
 if "survey_step" not in st.session_state:
     st.session_state.survey_step = 1
 
-if "survey_run" not in st.session_state:
-    st.session_state.survey_run = 0
+if "school_level" not in st.session_state:
+    st.session_state.school_level = "중학생"
 
-run = st.session_state.survey_run
+if "factor" not in st.session_state:
+    st.session_state.factor = FACTORS[0]
 
-# 위젯 키
-school_widget = f"school_widget_{run}"
-factor_widget = f"factor_widget_{run}"
-other_widget = f"other_widget_{run}"
-path_widget = f"path_widget_{run}"
+if "other_text" not in st.session_state:
+    st.session_state.other_text = ""
 
-# 별도로 보관하는 답변 키
-school_saved = f"school_saved_{run}"
-factor_saved = f"factor_saved_{run}"
-other_saved = f"other_saved_{run}"
+if "career_path" not in st.session_state:
+    st.session_state.career_path = ""
 
-# 저장 공간 초기화
-for key in [school_saved, factor_saved, other_saved]:
-    if key not in st.session_state:
-        st.session_state[key] = None if key != other_saved else ""
+if "survey_message" not in st.session_state:
+    st.session_state.survey_message = ""
 
 # =====================================
-# 페이지 메뉴
+# 데이터 불러오기
+# =====================================
+
+def get_data():
+    try:
+        response = requests.get(
+            TABLE_URL,
+            headers=HEADERS,
+            params={
+                "select": "school_level,factor,other_text,career_path",
+                "order": "created_at.desc"
+            },
+            timeout=20
+        )
+
+        response.raise_for_status()
+
+        return pd.DataFrame(response.json())
+
+    except requests.RequestException as e:
+        st.error("응답 데이터를 불러오지 못했습니다.")
+        st.caption(str(e))
+        return pd.DataFrame()
+
+
+# =====================================
+# 페이지 선택
 # =====================================
 
 page = st.sidebar.radio(
@@ -89,117 +116,80 @@ page = st.sidebar.radio(
 )
 
 # =====================================
-# 데이터 불러오기
-# =====================================
-
-def get_data():
-    result = supabase.table(
-        "career_responses"
-    ).select(
-        "school_level,factor,other_text,career_path"
-    ).execute()
-
-    return pd.DataFrame(
-        result.data or [],
-        columns=[
-            "school_level",
-            "factor",
-            "other_text",
-            "career_path"
-        ]
-    )
-
-# =====================================
-# 설문 참여
+# 1페이지: 학교급 선택
 # =====================================
 
 if page == "1. 설문 참여":
 
     step = st.session_state.survey_step
 
-    # ---------------------------------
-    # 1페이지
-    # ---------------------------------
+    st.progress(step / 3)
 
     if step == 1:
 
-        st.subheader("1페이지. 학교급 선택")
+        st.subheader("1페이지. 현재 학교급")
 
-        if school_widget not in st.session_state:
-            st.session_state[school_widget] = st.session_state[school_saved]
+        st.write("현재 학교급을 선택해 주세요.")
 
         st.radio(
-            "현재 학교급을 선택해 주세요.",
+            "학교급",
             ["중학생", "고등학생"],
-            index=None,
-            key=school_widget
+            key="school_level"
         )
 
-        if st.button(
-            "다음 페이지",
-            disabled=st.session_state.get(school_widget) is None
-        ):
+        if st.button("다음 페이지", use_container_width=True):
 
-            st.session_state[school_saved] = st.session_state[school_widget]
             st.session_state.survey_step = 2
             st.rerun()
 
-    # ---------------------------------
-    # 2페이지
-    # ---------------------------------
+    # =================================
+    # 2페이지: 진로 선택 기준
+    # =================================
 
     elif step == 2:
 
         st.subheader("2페이지. 진로 선택 기준")
 
-        if factor_widget not in st.session_state:
-            st.session_state[factor_widget] = st.session_state[factor_saved]
-
-        if other_widget not in st.session_state:
-            st.session_state[other_widget] = st.session_state[other_saved]
-
-        st.radio(
-            "진로를 정할 때 가장 중요하게 생각하는 요소 한 가지는?",
-            FACTORS,
-            index=None,
-            key=factor_widget
+        st.write(
+            "진로를 정할 때 가장 중요하게 생각하는 요소 한 가지는 무엇인가요?"
         )
 
-        factor = st.session_state.get(factor_widget)
+        st.radio(
+            "선택 항목",
+            FACTORS,
+            key="factor"
+        )
 
-        if factor == "기타":
+        if st.session_state.factor == "기타":
+
             st.text_input(
                 "기타 의견을 입력해 주세요.",
-                key=other_widget
+                key="other_text"
             )
 
         col1, col2 = st.columns(2)
 
         with col1:
-            if st.button("이전 페이지"):
+            if st.button("이전 페이지", use_container_width=True):
                 st.session_state.survey_step = 1
                 st.rerun()
 
         with col2:
-            if st.button(
-                "다음 페이지",
-                disabled=(
-                    factor is None
-                    or (
-                        factor == "기타"
-                        and not st.session_state.get(other_widget, "").strip()
-                    )
-                )
-            ):
+            if st.button("다음 페이지", use_container_width=True):
 
-                st.session_state[factor_saved] = factor
-                st.session_state[other_saved] = st.session_state.get(other_widget, "")
-                st.session_state.survey_step = 3
-                st.rerun()
+                if (
+                    st.session_state.factor == "기타"
+                    and not st.session_state.other_text.strip()
+                ):
+                    st.warning("기타 의견을 입력해 주세요.")
 
-    # ---------------------------------
-    # 3페이지
-    # ---------------------------------
+                else:
+                    st.session_state.survey_step = 3
+                    st.rerun()
+
+    # =================================
+    # 3페이지: 장래 희망을 갖게 된 경로
+    # =================================
 
     elif step == 3:
 
@@ -215,198 +205,204 @@ if page == "1. 설문 참여":
 
         st.text_area(
             "장래 희망을 갖게 된 경로를 작성해 주세요.",
-            height=130,
-            key=path_widget
+            key="career_path",
+            height=150
         )
 
         col1, col2 = st.columns(2)
 
         with col1:
-            if st.button("이전 페이지"):
+            if st.button("이전 페이지", use_container_width=True):
                 st.session_state.survey_step = 2
                 st.rerun()
 
         with col2:
-            submitted = st.button(
-                "설문 제출",
-                type="primary",
-                disabled=not st.session_state.get(path_widget, "").strip()
-            )
+            if st.button("설문 제출", type="primary", use_container_width=True):
 
-        if submitted:
+                if not st.session_state.career_path.strip():
+                    st.warning("장래 희망을 갖게 된 경로를 작성해 주세요.")
 
-            school_level = st.session_state.get(school_saved)
-            factor = st.session_state.get(factor_saved)
-            other_text = st.session_state.get(other_saved, "")
-            career_path = st.session_state.get(path_widget, "").strip()
+                else:
 
-            if not school_level or not factor or not career_path:
+                    payload = {
+                        "school_level": st.session_state.school_level,
+                        "factor": st.session_state.factor,
+                        "other_text": (
+                            st.session_state.other_text
+                            if st.session_state.factor == "기타"
+                            else ""
+                        ),
+                        "career_path": st.session_state.career_path
+                    }
 
-                st.error(
-                    "답변이 누락되었습니다. 이전 페이지에서 답변을 확인해 주세요."
-                )
+                    try:
+                        response = requests.post(
+                            TABLE_URL,
+                            headers=HEADERS,
+                            json=payload,
+                            timeout=20
+                        )
 
-            else:
+                        response.raise_for_status()
 
-                payload = {
-                    "school_level": school_level,
-                    "factor": factor,
-                    "other_text": other_text,
-                    "career_path": career_path
-                }
+                        st.success(
+                            "설문이 성공적으로 제출되었습니다. 참여해 줘서 고마워요!"
+                        )
 
-        try:
-            api_key = str(SUPABASE_KEY).strip()
-            api_url = str(SUPABASE_URL).strip().rstrip("/")
+                        st.session_state.survey_step = 1
+                        st.session_state.school_level = "중학생"
+                        st.session_state.factor = FACTORS[0]
+                        st.session_state.other_text = ""
+                        st.session_state.career_path = ""
 
-            if not api_key.isascii():
-                st.error("Supabase 키를 확인해 주세요.")
-                st.stop()
+                        st.rerun()
 
-            headers = {
-                "apikey": api_key,
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-                "Prefer": "return=minimal"
-            }
+                    except requests.RequestException as e:
 
-            response = requests.post(
-                f"{api_url}/rest/v1/career_responses",
-                headers=headers,
-                json=payload,
-                timeout=20
-            )
+                        st.error("응답 저장에 실패했습니다.")
 
-            response.raise_for_status()
-
-            st.success("응답이 성공적으로 제출되었습니다. 참여해 줘서 고마워요!")
-            st.session_state.survey_run += 1
-            st.session_state.survey_step = 1
-            st.rerun()
-
-        except requests.RequestException as e:
-            st.error("응답 저장에 실패했습니다.")
-            if e.response is not None:
-                st.code(e.response.text)
-            else:
-                st.write(str(e))
-                except requests.RequestException as e:
-
-                    st.error("응답 저장에 실패했습니다.")
-
-                    if e.response is not None:
-                        st.code(e.response.text)
-                    else:
-                        st.write(str(e))
-
+                        if e.response is not None:
+                            st.code(e.response.text)
+                        else:
+                            st.write(str(e))
 
 # =====================================
-# 전체 결과
+# 2. 전체 결과
 # =====================================
 
 elif page == "2. 전체 결과":
 
     st.subheader("전체 응답 결과")
 
-    try:
-        df = get_data()
+    df = get_data()
 
-        if df.empty:
-            st.info("아직 등록된 응답이 없습니다.")
+    if df.empty:
 
+        st.info("아직 등록된 응답이 없습니다.")
+
+    else:
+
+        counts = (
+            df["factor"]
+            .value_counts()
+            .reindex(FACTORS, fill_value=0)
+            .reset_index()
+        )
+
+        counts.columns = ["선택 요소", "응답 수"]
+
+        st.metric("전체 응답 수", len(df))
+
+        fig = px.bar(
+            counts,
+            x="선택 요소",
+            y="응답 수",
+            title="진로 선택 기준별 응답 수"
+        )
+
+        st.plotly_chart(fig, use_container_width=True)
+
+        st.dataframe(
+            counts,
+            hide_index=True,
+            use_container_width=True
+        )
+
+        st.subheader("기타 의견")
+
+        other_answers = df[
+            (df["factor"] == "기타")
+            & (df["other_text"].fillna("") != "")
+        ]
+
+        if other_answers.empty:
+            st.info("등록된 기타 의견이 없습니다.")
         else:
-            counts = (
-                df["factor"]
-                .value_counts()
-                .reindex(FACTORS, fill_value=0)
-                .reset_index()
-            )
-
-            counts.columns = ["선택 요소", "응답 수"]
-
-            st.metric("전체 응답 수", len(df))
-            st.bar_chart(counts.set_index("선택 요소"))
-            st.dataframe(counts, hide_index=True, use_container_width=True)
-
-    except Exception as e:
-        st.error(f"결과를 불러오지 못했습니다: {e}")
-
+            for answer in other_answers["other_text"]:
+                st.write("- " + str(answer))
 
 # =====================================
-# 학교급별 비교
+# 3. 학교급별 비교
 # =====================================
 
 elif page == "3. 학교급별 비교":
 
     st.subheader("중학생과 고등학생 결과 비교")
 
-    try:
-        df = get_data()
+    df = get_data()
 
-        if df.empty:
-            st.info("아직 등록된 응답이 없습니다.")
+    if df.empty:
 
-        else:
-            counts = (
-                df.groupby(["factor", "school_level"])
-                .size()
-                .unstack(fill_value=0)
-                .reindex(FACTORS, fill_value=0)
-            )
+        st.info("아직 등록된 응답이 없습니다.")
 
-            st.bar_chart(counts)
-            st.dataframe(counts, use_container_width=True)
+    else:
 
-    except Exception as e:
-        st.error(f"비교 결과를 불러오지 못했습니다: {e}")
+        counts = (
+            df.groupby(["factor", "school_level"])
+            .size()
+            .unstack(fill_value=0)
+            .reindex(FACTORS, fill_value=0)
+        )
 
+        st.bar_chart(counts)
+
+        st.dataframe(
+            counts,
+            use_container_width=True
+        )
 
 # =====================================
-# 최종 분석
+# 4. 최종 분석
 # =====================================
 
-else:
+elif page == "4. 최종 분석":
 
     st.subheader("최종 분석")
 
-    try:
-        df = get_data()
+    df = get_data()
 
-        if df.empty:
-            st.info("응답이 모이면 최종 분석 결과가 표시됩니다.")
+    if df.empty:
 
-        else:
-            counts = df["factor"].value_counts()
+        st.info("응답이 모이면 최종 분석이 표시됩니다.")
 
-            top_factor = counts.idxmax()
-            top_count = int(counts.max())
+    else:
 
-            total = len(df)
-            percent = top_count / total * 100
+        counts = df["factor"].value_counts()
 
-            st.metric("전체 응답 수", total)
-            st.metric("가장 많이 선택된 요소", top_factor)
+        top_factor = counts.idxmax()
+        top_count = int(counts.max())
+        total = len(df)
+
+        percent = top_count / total * 100
+
+        st.metric(
+            "가장 많이 선택된 요소",
+            top_factor
+        )
+
+        st.write(
+            f"전체 {total}명 중 {top_count}명 "
+            f"({percent:.1f}%)이 "
+            f"**{top_factor}**을(를) 가장 중요하게 선택했습니다."
+        )
+
+        st.write(
+            "이 결과는 이번 설문에 참여한 학생들의 응답을 바탕으로 한 것이며, "
+            "모든 청소년의 생각을 대표하지는 않습니다."
+        )
+
+        st.subheader("장래 희망을 갖게 된 경로")
+
+        for _, row in df.iterrows():
+
+            if pd.notna(row["career_path"]) and str(row["career_path"]).strip():
+                st.write(
+                    f"- ({row['school_level']}) {row['career_path']}"
+                )
+
+        if len(counts) > 1:
 
             st.write(
-                f"전체 {total}명 중 {top_count}명 "
-                f"({percent:.1f}%)이 {top_factor}을(를) 가장 중요하게 선택했습니다."
+                "다른 요소들도 선택되어 있어 진로 선택에는 "
+                "여러 기준이 함께 작용할 수 있음을 알 수 있습니다."
             )
-
-            st.write(
-                "이 결과는 이번 설문에 참여한 학생들의 응답을 바탕으로 한 것이며, "
-                "모든 청소년의 생각을 대표하지는 않습니다."
-            )
-
-            st.divider()
-            st.subheader("진로 선택 기준별 응답")
-            st.bar_chart(counts)
-
-            st.divider()
-            st.subheader("장래 희망을 갖게 된 경로")
-
-            for i, path in enumerate(df["career_path"].dropna(), start=1):
-                if str(path).strip():
-                    st.write(f"{i}. {path}")
-
-    except Exception as e:
-        st.error(f"최종 분석을 불러오지 못했습니다: {e}")
