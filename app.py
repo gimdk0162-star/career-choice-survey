@@ -4,9 +4,9 @@ import pandas as pd
 import requests
 from supabase import create_client
 
-# --------------------------------
+# =====================================
 # 기본 설정
-# --------------------------------
+# =====================================
 
 st.set_page_config(
     page_title="청소년 진로 선택 기준 분석기",
@@ -31,31 +31,28 @@ FACTORS = [
     "기타"
 ]
 
-# --------------------------------
+# =====================================
 # Supabase 연결
-# --------------------------------
-
-@st.cache_resource
-def connect_supabase():
-    url = st.secrets["supabase"]["url"].rstrip("/")
-    key = st.secrets["supabase"]["anon_key"]
-
-    return create_client(url, key)
-
+# =====================================
 
 try:
-    supabase = connect_supabase()
     SUPABASE_URL = st.secrets["supabase"]["url"].rstrip("/")
     SUPABASE_KEY = st.secrets["supabase"]["anon_key"]
 
+    @st.cache_resource
+    def connect_supabase():
+        return create_client(SUPABASE_URL, SUPABASE_KEY)
+
+    supabase = connect_supabase()
+
 except Exception as e:
-    st.error(f"Supabase 연결 실패: {e}")
+    st.error(f"Supabase 연결에 실패했습니다: {e}")
     st.stop()
 
 
-# --------------------------------
+# =====================================
 # 설문 진행 상태
-# --------------------------------
+# =====================================
 
 if "survey_step" not in st.session_state:
     st.session_state.survey_step = 1
@@ -71,9 +68,9 @@ other_key = f"other_text_{run}"
 path_key = f"career_path_{run}"
 
 
-# --------------------------------
+# =====================================
 # 페이지 메뉴
-# --------------------------------
+# =====================================
 
 page = st.sidebar.radio(
     "페이지",
@@ -86,9 +83,9 @@ page = st.sidebar.radio(
 )
 
 
-# --------------------------------
+# =====================================
 # 데이터 불러오기
-# --------------------------------
+# =====================================
 
 def get_data():
     result = supabase.table(
@@ -108,15 +105,18 @@ def get_data():
     )
 
 
-# --------------------------------
+# =====================================
 # 1. 설문 참여
-# --------------------------------
+# =====================================
 
 if page == "1. 설문 참여":
 
     step = st.session_state.survey_step
 
-    # 1페이지
+    # ---------------------------------
+    # 1페이지: 학교급 선택
+    # ---------------------------------
+
     if step == 1:
 
         st.subheader("1페이지. 학교급 선택")
@@ -135,7 +135,10 @@ if page == "1. 설문 참여":
             st.session_state.survey_step = 2
             st.rerun()
 
-    # 2페이지
+    # ---------------------------------
+    # 2페이지: 진로 선택 기준
+    # ---------------------------------
+
     elif step == 2:
 
         st.subheader("2페이지. 진로 선택 기준")
@@ -154,27 +157,36 @@ if page == "1. 설문 참여":
             st.text_input(
                 "기타 의견을 직접 입력해 주세요.",
                 key=other_key,
-                placeholder="선택한 이유나 다른 요소를 입력해 주세요."
+                placeholder="다른 중요한 요소를 입력해 주세요."
             )
 
-        if st.button(
-            "다음 페이지",
-            disabled=(
-                factor is None
-                or (
-                    factor == "기타"
-                    and not st.session_state.get(other_key, "").strip()
+        col1, col2 = st.columns(2)
+
+        with col1:
+            if st.button("이전 페이지"):
+                st.session_state.survey_step = 1
+                st.rerun()
+
+        with col2:
+            if st.button(
+                "다음 페이지",
+                disabled=(
+                    factor is None
+                    or (
+                        factor == "기타"
+                        and not st.session_state.get(
+                            other_key, ""
+                        ).strip()
+                    )
                 )
-            )
-        ):
-            st.session_state.survey_step = 3
-            st.rerun()
+            ):
+                st.session_state.survey_step = 3
+                st.rerun()
 
-        if st.button("이전 페이지"):
-            st.session_state.survey_step = 1
-            st.rerun()
+    # ---------------------------------
+    # 3페이지: 장래 희망을 갖게 된 경로
+    # ---------------------------------
 
-    # 3페이지
     elif step == 3:
 
         st.subheader("3페이지. 장래 희망을 갖게 된 경로")
@@ -206,57 +218,78 @@ if page == "1. 설문 참여":
             submitted = st.button(
                 "설문 제출",
                 type="primary",
-                disabled=not st.session_state.get(path_key, "").strip()
+                disabled=not st.session_state.get(
+                    path_key, ""
+                ).strip()
             )
 
         if submitted:
 
-            payload = {
-                "school_level": st.session_state[school_key],
-                "factor": st.session_state[factor_key],
-                "other_text": st.session_state.get(other_key, ""),
-                "career_path": st.session_state[path_key]
-            }
+            # 세션에서 답변을 안전하게 가져오기
+            school_level = st.session_state.get(school_key)
+            factor = st.session_state.get(factor_key)
+            other_text = st.session_state.get(other_key, "")
+            career_path = st.session_state.get(
+                path_key, ""
+            ).strip()
 
-            try:
-                response = requests.post(
-                    f"{SUPABASE_URL}/rest/v1/career_responses",
-                    headers={
-                        "apikey": SUPABASE_KEY,
-                        "Authorization": f"Bearer {SUPABASE_KEY}",
-                        "Content-Type": "application/json; charset=utf-8",
-                        "Prefer": "return=minimal"
-                    },
-                    json=payload,
-                    timeout=20
+            # 필수 답변 확인
+            if not school_level or not factor or not career_path:
+
+                st.error(
+                    "답변이 누락되었습니다. "
+                    "처음부터 다시 확인해 주세요."
                 )
 
-                response.raise_for_status()
+            else:
 
-                st.success(
-                    "응답이 성공적으로 제출되었습니다. "
-                    "참여해 줘서 고마워요!"
-                )
+                payload = {
+                    "school_level": school_level,
+                    "factor": factor,
+                    "other_text": other_text,
+                    "career_path": career_path
+                }
 
-                st.session_state.survey_step = 1
-                st.session_state.survey_run += 1
+                try:
 
-                st.rerun()
+                    response = requests.post(
+                        f"{SUPABASE_URL}/rest/v1/career_responses",
+                        headers={
+                            "apikey": SUPABASE_KEY,
+                            "Authorization": f"Bearer {SUPABASE_KEY}",
+                            "Content-Type": "application/json; charset=utf-8",
+                            "Prefer": "return=minimal"
+                        },
+                        json=payload,
+                        timeout=20
+                    )
 
-            except requests.RequestException as e:
+                    response.raise_for_status()
 
-                st.error("응답 저장에 실패했습니다.")
+                    st.success(
+                        "응답이 성공적으로 제출되었습니다. "
+                        "참여해 줘서 고마워요!"
+                    )
 
-                if e.response is not None:
-                    st.code(e.response.text)
+                    # 새로운 설문을 위한 상태 초기화
+                    st.session_state.survey_run += 1
+                    st.session_state.survey_step = 1
 
-                else:
-                    st.write(str(e))
+                    st.rerun()
+
+                except requests.RequestException as e:
+
+                    st.error("응답 저장에 실패했습니다.")
+
+                    if e.response is not None:
+                        st.code(e.response.text)
+                    else:
+                        st.write(str(e))
 
 
-# --------------------------------
+# =====================================
 # 2. 전체 결과
-# --------------------------------
+# =====================================
 
 elif page == "2. 전체 결과":
 
@@ -298,9 +331,9 @@ elif page == "2. 전체 결과":
         st.error(f"결과를 불러오지 못했습니다: {e}")
 
 
-# --------------------------------
+# =====================================
 # 3. 학교급별 비교
-# --------------------------------
+# =====================================
 
 elif page == "3. 학교급별 비교":
 
@@ -335,9 +368,9 @@ elif page == "3. 학교급별 비교":
         st.error(f"비교 결과를 불러오지 못했습니다: {e}")
 
 
-# --------------------------------
+# =====================================
 # 4. 최종 분석
-# --------------------------------
+# =====================================
 
 else:
 
@@ -398,7 +431,6 @@ else:
             ):
 
                 if str(path).strip():
-
                     st.write(f"{i}. {path}")
 
     except Exception as e:
