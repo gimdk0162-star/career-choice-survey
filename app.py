@@ -257,17 +257,26 @@ if page == "1. 설문 참여":
 
                 try:
 
-                    response = requests.post(
-                        f"{SUPABASE_URL}/rest/v1/career_responses",
-                        headers={
-                            "apikey": SUPABASE_KEY,
-                            "Authorization": f"Bearer {SUPABASE_KEY}",
-                            "Content-Type": "application/json; charset=utf-8",
-                            "Prefer": "return=minimal"
-                        },
-                        json=payload,
-                        timeout=20
-                    )
+            api_key = str(SUPABASE_KEY).strip()
+            api_url = str(SUPABASE_URL).strip().rstrip("/")
+
+            if not api_key.isascii():
+                st.error("Supabase 키에 잘못된 문자가 포함되어 있습니다. Secrets를 확인해 주세요.")
+                st.stop()
+
+            headers = {
+                "apikey": api_key,
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+                "Prefer": "return=minimal"
+            }
+
+            response = requests.post(
+                f"{api_url}/rest/v1/career_responses",
+                headers=headers,
+                json=payload,
+                timeout=20
+            )
 
                     response.raise_for_status()
 
