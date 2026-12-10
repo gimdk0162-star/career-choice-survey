@@ -255,13 +255,12 @@ if page == "1. 설문 참여":
                     "career_path": career_path
                 }
 
-                try:
-
+        try:
             api_key = str(SUPABASE_KEY).strip()
             api_url = str(SUPABASE_URL).strip().rstrip("/")
 
             if not api_key.isascii():
-                st.error("Supabase 키에 잘못된 문자가 포함되어 있습니다. Secrets를 확인해 주세요.")
+                st.error("Supabase 키를 확인해 주세요.")
                 st.stop()
 
             headers = {
@@ -278,15 +277,19 @@ if page == "1. 설문 참여":
                 timeout=20
             )
 
-                    response.raise_for_status()
+            response.raise_for_status()
 
-                    st.success("응답이 성공적으로 제출되었습니다. 참여해 줘서 고마워요!")
+            st.success("응답이 성공적으로 제출되었습니다. 참여해 줘서 고마워요!")
+            st.session_state.survey_run += 1
+            st.session_state.survey_step = 1
+            st.rerun()
 
-                    st.session_state.survey_run += 1
-                    st.session_state.survey_step = 1
-
-                    st.rerun()
-
+        except requests.RequestException as e:
+            st.error("응답 저장에 실패했습니다.")
+            if e.response is not None:
+                st.code(e.response.text)
+            else:
+                st.write(str(e))
                 except requests.RequestException as e:
 
                     st.error("응답 저장에 실패했습니다.")
